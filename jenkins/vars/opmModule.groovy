@@ -6,13 +6,8 @@
 // The build configurations are selected from the trigger comment by
 // build-configurations.sh in the image. Trigger keywords which need the
 // build of a particular configuration are only passed to the stage
-// building it, and fail the build if that configuration is not built:
-//   update_data           - default
-//   run norne             - serial if the comment mentions serial, else default
-//   run norne_parallel    - default
-//   wheels                - default
-// When run norne and run norne_parallel go to different configurations,
-// each of them only gets its own part of the run trigger.
+// building it, and fail the build if that configuration is not built.
+// update_data, run (norne and norne_parallel) and wheels all need default.
 //
 // Arguments (all optional):
 //   module         - name of the module (default: the repository name)
@@ -90,14 +85,13 @@ def buildAll(Map args, Map opts, String label) {
   opts.updateData = route.updateData
   opts.wheels = route.wheels
   if (route.updateData || route.wheels || route.run)
-    echo "Configuration specific triggers: update_data=${route.updateData}, " +
-         "wheels=${route.wheels}, run norne=${route.norneConfig ?: 'no'}, " +
-         "run norne_parallel=${route.norneParallel ? 'default' : 'no'}"
+    echo "Triggers for the default configuration: update_data=${route.updateData}, " +
+         "wheels=${route.wheels}, run=${route.run}"
 
   def branches = [:]
   for (int i = 0; i < names.size(); ++i) {
     String name = names[i]
-    String stageComment = commentForConfig(comment, name, route)
+    String stageComment = commentForConfig(comment, name)
     branches[name] = {
       node(label) {
         stage(name) {
@@ -252,40 +246,19 @@ Map routeTriggers(String comment, List names) {
   Map route = [updateData: (comment =~ /(?i)update_data/).find(),
                wheels: (comment =~ /(?i)wheels/).find(),
                run: (comment =~ /(?i) run /).find(),
-               norneConfig: null, norneParallel: false, runConfig: null, error: null]
-  if ((route.updateData || route.wheels) && !names.contains('default'))
-    route.error = 'update_data and wheels need the default configuration'
-
-  if (route.run) {
-    if ((comment =~ / norne\b/).find())
-      route.norneConfig = comment.contains('serial') ? 'serial' : 'default'
-    route.norneParallel = (comment =~ / norne_parallel\b/).find()
-    if (route.norneConfig && !names.contains(route.norneConfig))
-      route.error = "run norne needs the ${route.norneConfig} configuration"
-    else if (route.norneParallel && !names.contains('default'))
-      route.error = 'run norne_parallel needs the default configuration'
-    else if (!route.norneConfig && !route.norneParallel)
-      route.runConfig = names.contains('default') ? 'default' : names[0]
-  }
+               error: null]
+  if ((route.updateData || route.wheels || route.run) && !names.contains('default'))
+    route.error = 'update_data, wheels and run need the default configuration'
   return route
 }
 
 
-// Removes the configuration specific triggers not belonging to a configuration
+// Removes the configuration specific triggers from the other configurations
 @NonCPS
-String commentForConfig(String comment, String name, Map route) {
-  String result = comment
-  if (name != 'default')
-    result = result.replaceAll(/(?i)update_data/, '')
-  boolean norne = route.norneConfig == name
-  boolean norneParallel = route.norneParallel && name == 'default'
-  if (!norne && !norneParallel && route.runConfig != name)
-    result = result.replaceAll(/(?i) run /, ' ')
-  if (!norne)
-    result = result.replaceAll(/ norne\b/, '')
-  if (!norneParallel)
-    result = result.replaceAll(/ norne_parallel\b/, '')
-  return result
+String commentForConfig(String comment, String name) {
+  if (name == 'default')
+    return comment
+  return comment.replaceAll(/(?i)update_data/, '').replaceAll(/(?i) run /, ' ')
 }
 
 

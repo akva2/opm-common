@@ -35,13 +35,9 @@ and nvcc warnings in the build output are recorded as
 (`data_diff`), the failure report plots and the Norne well plots are archived.
 
 The trigger comment works as before: downstreams are built unless it says
-`no downstreams`. The triggers which need the build of a particular
-configuration are only passed to the stage building it:
-
-* `update_data` and `wheels`: `default`
-* `run norne`: `default`
-* `run norne_parallel`: `default`
-
+`no downstreams`. `update_data`, `wheels` and `run` (`norne`,
+`norne_parallel`) need the build of the `default` configuration, and are only
+passed to its stage. The build fails early if `default` is not built.
 The optional arguments of `opmModule()` are described in
 `jenkins/vars/opmModule.groovy`.
 
