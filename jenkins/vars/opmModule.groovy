@@ -225,6 +225,9 @@ exec bash -c "$(sed '/^clone_repositories/q' /build/jenkins/build.sh)" /build/je
         sh "${opts.hostScripts}/build-pypi-pr.sh ${opts.module}"
         sh "${opts.hostScripts}/test-pypi-wheels.sh \"\$WORKSPACE/deps/opm-simulators\" \"\$WORKSPACE\""
       } finally {
+        // Also kept when the tests fail, for testing them by hand
+        archiveArtifacts artifacts: 'deps/opm-simulators/python/docker/wheelhouse/*.whl',
+                         allowEmptyArchive: true
         sh 'docker system prune -f'
       }
     }

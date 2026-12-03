@@ -40,6 +40,7 @@ the build of the `default` configuration, and are only passed to its stage.
 The build fails early if `default` is not built. `wheels` adds a `wheels`
 stage, which builds and tests the Python wheels in parallel with the
 configurations; it only clones the modules and does not wait for a build.
+The wheels are archived.
 The optional arguments of `opmModule()` are described in
 `jenkins/vars/opmModule.groovy`.
 
