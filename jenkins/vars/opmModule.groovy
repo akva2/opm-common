@@ -7,7 +7,8 @@
 // build-configurations.sh in the image. Trigger keywords which need the
 // build of a particular configuration are only passed to the stage
 // building it, and fail the build if that configuration is not built.
-// update_data, run (norne and norne_parallel) and wheels all need default.
+// update_data and run (norne and norne_parallel) need default. The wheels
+// trigger adds a stage of its own, which only needs the sources.
 //
 // Arguments (all optional):
 //   module         - name of the module (default: the repository name)
@@ -83,10 +84,8 @@ def buildAll(Map args, Map opts, String label) {
   if (route.error)
     error route.error
   opts.updateData = route.updateData
-  opts.wheels = route.wheels
-  if (route.updateData || route.wheels || route.run)
-    echo "Triggers for the default configuration: update_data=${route.updateData}, " +
-         "wheels=${route.wheels}, run=${route.run}"
+  if (route.updateData || route.run)
+    echo "Triggers for the default configuration: update_data=${route.updateData}, run=${route.run}"
 
   def branches = [:]
   for (int i = 0; i < names.size(); ++i) {
@@ -96,6 +95,15 @@ def buildAll(Map args, Map opts, String label) {
       node(label) {
         stage(name) {
           buildConfig(name, stageComment, opts)
+        }
+      }
+    }
+  }
+  if (route.wheels) {
+    branches.wheels = {
+      node(label) {
+        stage('wheels') {
+          buildWheels(comment, opts)
         }
       }
     }
@@ -154,11 +162,6 @@ exit 1
       if (name == 'default' && opts.updateData)
         sh "rm -f deps/${opts.module} && ln -sf \"\$WORKSPACE\" deps/${opts.module} && " +
            "deps/opm-common/jenkins/open-data-update-pr.sh ${opts.module}"
-      if (name == 'default' && opts.wheels) {
-        sh "${opts.hostScripts}/build-pypi-pr.sh ${opts.module}"
-        sh "${opts.hostScripts}/test-pypi-wheels.sh \"\$WORKSPACE/deps/opm-simulators\" \"\$WORKSPACE\""
-        sh 'docker system prune -f'
-      }
     }
   } catch (err) {
     failed = true
@@ -187,6 +190,51 @@ exit 1
                      allowEmptyArchive: true
 
     // The build trees of the module and all downstreams are large
+    if (!opts.keepWorkspace)
+      deleteDir()
+  }
+}
+
+
+// Builds and tests the Python wheels. They are built from the revisions on
+// GitHub in a docker build of their own, and only need the sources of the
+// modules: the build scripts in opm-simulators and the Python tests.
+def buildWheels(String comment, Map opts) {
+  String context = 'jenkins/wheels'
+  if (opts.statusContexts)
+    githubNotify context: context, status: 'PENDING', description: 'Building the wheels'
+
+  try {
+    deleteDir()
+    checkout scm
+    String sha1 = env.CHANGE_ID ? "pull/${env.CHANGE_ID}/merge" : env.BRANCH_NAME
+
+    // Clone the dependencies in the image like a build does, by running the
+    // module's build script up to and including the clone
+    writeFile file: '.jenkins-clone.sh', text: '''#!/bin/bash
+exec bash -c "$(sed '/^clone_repositories/q' /build/jenkins/build.sh)" /build/jenkins/build.sh
+'''
+
+    // The wheels are tested with opm-simulators, also for opm-common
+    withEnv(["sha1=${sha1}",
+             "ghprbCommentBody=${comment} with downstreams",
+             "OPM_IMAGE=${opts.image}"]) {
+      sh "docker run ${opts.dockerArgs} --rm -u \$(id -u) -v \"\$WORKSPACE\":/build " +
+         '-e sha1 -e ghprbCommentBody --entrypoint /bin/bash "$OPM_IMAGE" /build/.jenkins-clone.sh'
+      try {
+        sh "${opts.hostScripts}/build-pypi-pr.sh ${opts.module}"
+        sh "${opts.hostScripts}/test-pypi-wheels.sh \"\$WORKSPACE/deps/opm-simulators\" \"\$WORKSPACE\""
+      } finally {
+        sh 'docker system prune -f'
+      }
+    }
+    if (opts.statusContexts)
+      githubNotify context: context, status: 'SUCCESS', description: 'The wheels were built and tested'
+  } catch (err) {
+    if (opts.statusContexts)
+      githubNotify context: context, status: 'FAILURE', description: 'Building or testing the wheels failed'
+    throw err
+  } finally {
     if (!opts.keepWorkspace)
       deleteDir()
   }
@@ -240,15 +288,15 @@ String addDownstreams(String comment, boolean downstreams) {
 
 
 // Decides which configurations the configuration specific triggers run in.
-// Mirrors handle-run-trigger.sh, update-opm-tests.sh and the wheels scripts.
+// Mirrors handle-run-trigger.sh and update-opm-tests.sh.
 @NonCPS
 Map routeTriggers(String comment, List names) {
   Map route = [updateData: (comment =~ /(?i)update_data/).find(),
                wheels: (comment =~ /(?i)wheels/).find(),
                run: (comment =~ /(?i) run /).find(),
                error: null]
-  if ((route.updateData || route.wheels || route.run) && !names.contains('default'))
-    route.error = 'update_data, wheels and run need the default configuration'
+  if ((route.updateData || route.run) && !names.contains('default'))
+    route.error = 'update_data and run need the default configuration'
   return route
 }
 
